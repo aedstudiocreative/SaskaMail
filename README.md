@@ -1,2 +1,20 @@
-# SaskaMail
-SaskaMail disposable temporary email with multi-server relay support, one-click copy, automatic ad-free inbox, push notifications, lifetime extension, secure attachment verification, analytics dashboard, multi-language support, and end-to-end AES-256-GCM encryption.
+<div align="center">
+<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
+</div>
+
+# Run and deploy your AI Studio app
+
+This contains everything you need to run your app locally.
+
+View your app in AI Studio: https://ai.studio/apps/fbbd6e27-7376-46bb-8c30-d9ca4e5164ae
+
+## Run Locally
+
+**Prerequisites:**  Node.js
+
+
+1. Install dependencies:
+   `npm install`
+2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
+3. Run the app:
+   `npm run dev`

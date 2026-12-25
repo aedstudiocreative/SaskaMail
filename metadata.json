@@ -1,0 +1,6 @@
+{
+  "name": "SaskaMail",
+  "description": "Disposable temporary email generator with multi-server relay support, one-click copy, automatic ad-free inbox, push notifications, lifetime extension, secure attachment verification, analytics dashboard, multi-language support, and end-to-end AES-256-GCM encryption.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
