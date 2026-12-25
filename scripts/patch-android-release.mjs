@@ -56,3 +56,23 @@ if (!content.includes('signingConfigs {')) {
 
 fs.writeFileSync(gradlePath, content, 'utf8');
 console.log(`Patched android/app/build.gradle (versionCode=${safeVersionCode}, versionName="${versionName}", signing=AED v1+v2+v3)`);
+
+// 4. Disable Android 13-15 predictive back interception so hardware/gesture Back
+//    always reaches Capacitor's App.addListener('backButton', ...) handler.
+const manifestPath = path.resolve('android', 'app', 'src', 'main', 'AndroidManifest.xml');
+if (fs.existsSync(manifestPath)) {
+  let manifest = fs.readFileSync(manifestPath, 'utf8');
+  if (manifest.includes('android:enableOnBackInvokedCallback=')) {
+    manifest = manifest.replace(
+      /android:enableOnBackInvokedCallback="(?:true|false)"/,
+      'android:enableOnBackInvokedCallback="false"'
+    );
+  } else {
+    manifest = manifest.replace(
+      /<application(\s)/,
+      '<application android:enableOnBackInvokedCallback="false"$1'
+    );
+  }
+  fs.writeFileSync(manifestPath, manifest, 'utf8');
+  console.log('Patched AndroidManifest.xml (enableOnBackInvokedCallback="false")');
+}

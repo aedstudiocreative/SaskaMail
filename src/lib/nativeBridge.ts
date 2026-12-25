@@ -1,81 +1,58 @@
+import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
+import { App } from '@capacitor/app';
+import { SplashScreen } from '@capacitor/splash-screen';
+
 /**
- * Lightweight bridge to Capacitor native plugins (App, SplashScreen)
- * exposed on window.Capacitor.Plugins inside the Android APK build.
- * Remains completely safe and no-op on standard web browsers.
+ * Native bridge powered by the official Capacitor 7 plugins
+ * (@capacitor/core, @capacitor/app, @capacitor/splash-screen).
+ * Safely no-ops on standard web browsers and GitHub Pages.
  */
 
-interface PluginListenerHandle {
-  remove: () => Promise<void>;
-}
-
-interface CapacitorAppPlugin {
-  addListener: (
-    eventName: 'backButton',
-    listenerFunc: (data: { canGoBack: boolean }) => void
-  ) => Promise<PluginListenerHandle> | PluginListenerHandle;
-  exitApp: () => Promise<void> | void;
-}
-
-interface CapacitorSplashPlugin {
-  hide: (options?: { fadeOutDuration?: number }) => Promise<void> | void;
-}
-
-interface CapacitorGlobal {
-  isNativePlatform?: () => boolean;
-  Plugins?: {
-    App?: CapacitorAppPlugin;
-    SplashScreen?: CapacitorSplashPlugin;
-  };
-}
-
-function getCapacitor(): CapacitorGlobal | undefined {
-  if (typeof window === 'undefined') return undefined;
-  return (window as unknown as { Capacitor?: CapacitorGlobal }).Capacitor;
-}
-
 export function isNativeCapacitor(): boolean {
-  const cap = getCapacitor();
-  if (!cap) return false;
-  if (typeof cap.isNativePlatform === 'function') {
-    return cap.isNativePlatform();
+  try {
+    return Capacitor.isNativePlatform();
+  } catch {
+    return false;
   }
-  return Boolean(cap.Plugins?.App);
 }
 
 export function registerHardwareBackButton(handler: () => void): () => void {
-  const app = getCapacitor()?.Plugins?.App;
-  if (!app || typeof app.addListener !== 'function') {
+  if (!isNativeCapacitor()) {
     return () => {};
   }
 
   let disposed = false;
   let listenerHandle: PluginListenerHandle | null = null;
 
-  Promise.resolve(app.addListener('backButton', () => handler()))
+  App.addListener('backButton', () => {
+    handler();
+  })
     .then((handle) => {
       if (disposed) {
-        handle?.remove?.();
+        void handle.remove();
       } else {
         listenerHandle = handle;
       }
     })
     .catch(() => {
-      // Ignore if plugin not registered in web preview
+      // Ignore if running outside native Android shell
     });
 
   return () => {
     disposed = true;
-    listenerHandle?.remove?.();
+    if (listenerHandle) {
+      void listenerHandle.remove();
+      listenerHandle = null;
+    }
   };
 }
 
 export function exitNativeApp(): boolean {
-  const app = getCapacitor()?.Plugins?.App;
-  if (!app || typeof app.exitApp !== 'function') {
+  if (!isNativeCapacitor()) {
     return false;
   }
   try {
-    void app.exitApp();
+    void App.exitApp();
     return true;
   } catch {
     return false;
@@ -83,11 +60,10 @@ export function exitNativeApp(): boolean {
 }
 
 export function hideNativeSplash(): void {
-  const splash = getCapacitor()?.Plugins?.SplashScreen;
-  if (!splash || typeof splash.hide !== 'function') return;
+  if (!isNativeCapacitor()) return;
   try {
-    void splash.hide({ fadeOutDuration: 280 });
+    void SplashScreen.hide({ fadeOutDuration: 280 });
   } catch {
-    // Ignore on web
+    // Ignore if splash screen plugin is unavailable
   }
 }

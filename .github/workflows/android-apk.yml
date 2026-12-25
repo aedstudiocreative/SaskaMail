@@ -48,7 +48,7 @@ jobs:
         run: npm run build
 
       - name: Install Capacitor Android tooling
-        run: npm install --no-save --no-audit --no-fund --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/app@7 @capacitor/splash-screen@7 @capacitor/assets@3
+        run: npm install --no-save --no-audit --no-fund --legacy-peer-deps @capacitor/cli@7 @capacitor/android@7 @capacitor/assets@3
 
       - name: Prepare Android project
         run: |
