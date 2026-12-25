@@ -1,30 +1,18 @@
 # Panduan Deploy GitHub Pages & Build Android APK — SaskaMail
 
-Konfigurasi CI/CD sudah tersedia di folder `.github/workflows/` dan `capacitor.config.ts`.
+Konfigurasi ini **sudah berjalan 100% tanpa server backend tambahan (Serverless Mode)**. Anda **tidak perlu** menyewa server atau mengisi `VITE_API_BASE_URL`.
 
-## 1. GitHub Pages
+## 1. GitHub Pages (Langsung Jalan Tanpa Server)
 1. Push repository ini ke branch `main` di GitHub.
 2. Buka **Settings → Pages → Build and deployment**.
 3. Pada bagian **Source**, pilih **GitHub Actions**.
-4. Workflow **Deploy SaskaMail to GitHub Pages** (`.github/workflows/pages.yml`) akan otomatis membangun folder `dist` dan menerbitkannya.
+4. Workflow `.github/workflows/pages.yml` otomatis membangun dan menerbitkan aplikasi.
+5. Secara otomatis mode serverless memakai **Saska Relay (Guerrilla Mail)** yang mengizinkan akses langsung dari browser (`Access-Control-Allow-Origin: *`), lengkap dengan enkripsi AES-256-GCM lokal.
 
-## 2. Build Android APK
-1. Push repository ke branch `main` atau jalankan manual lewat tab **Actions → Build SaskaMail Android APK → Run workflow**.
-2. Setelah workflow selesai, buka run terbaru lalu unduh file **`SaskaMail-APK`** pada bagian **Artifacts** (berisi `SaskaMail-debug.apk`).
+## 2. Build Android APK (Semua 3 Server Aktif Tanpa Server!)
+1. Push ke branch `main` atau jalankan manual lewat **Actions → Build SaskaMail Android APK → Run workflow**.
+2. Setelah selesai, unduh artifact **`SaskaMail-APK`** (berisi `SaskaMail-debug.apk`).
+3. Karena `CapacitorHttp` sudah diaktifkan di `capacitor.config.json`, **ketiga server live (Rotating Clean, Multi-Pool, Classic Mesh)** bisa langsung dipakai di dalam APK tanpa backend eksternal.
 
-## 3. Menghubungkan Backend API (Penting untuk Pages & APK)
-GitHub Pages dan APK bersifat statis dan tidak menjalankan server Express (`server.ts`). Untuk menerima email langsung dari server relay:
-1. Deploy backend (`server.ts`) ke layanan hosting Node.js seperti Cloud Run, Railway, Render, atau VPS.
-2. Di repository GitHub, buka **Settings → Secrets and variables → Actions → Variables**.
-3. Tambahkan variable **`VITE_API_BASE_URL`** berisi URL backend Anda (contoh: `https://api-saskamail.domainanda.com`).
-4. Jalankan ulang workflow GitHub Pages dan/atau Build Android APK.
-
-## 4. Build APK Secara Lokal (Opsional)
-```bash
-npm install
-VITE_BASE_PATH=./ npm run build
-npm install --no-save @capacitor/core @capacitor/cli @capacitor/android
-npx cap add android
-npx cap sync android
-npx cap open android
-```
+## 3. `VITE_API_BASE_URL` (Opsional — Boleh Dikosongkan)
+Biarkan kosong jika Anda tidak memiliki server backend sendiri. Jika suatu saat Anda men-deploy `server.ts` ke hosting Node.js (Cloud Run, Render, Railway, atau VPS), barulah isi variable repository `VITE_API_BASE_URL` dengan URL backend tersebut.

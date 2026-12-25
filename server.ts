@@ -670,6 +670,36 @@ async function startServer() {
     next();
   });
 
+  // Allowlisted CORS for static GitHub Pages & Capacitor Android APK clients
+  const extraOrigins = new Set(
+    (process.env.CORS_ALLOWED_ORIGINS || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+  );
+  app.use('/api', (req, res, next) => {
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+    const isAllowed =
+      origin === 'https://localhost' ||
+      origin === 'http://localhost' ||
+      origin === 'capacitor://localhost' ||
+      /^https:\/\/[a-z0-9-]+\.github\.io$/i.test(origin) ||
+      extraOrigins.has(origin);
+
+    if (origin && isAllowed) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,DELETE,OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization');
+      res.setHeader('Access-Control-Expose-Headers', 'X-Attachment-SHA256');
+    }
+    if (req.method === 'OPTIONS') {
+      res.status(isAllowed ? 204 : 403).end();
+      return;
+    }
+    next();
+  });
+
   app.get('/api/health', (_req, res) => {
     res.json({ status: 'ok', activeMailboxes: mailboxes.size });
   });

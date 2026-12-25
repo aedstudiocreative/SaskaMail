@@ -42,6 +42,16 @@ import {
   playSoftNotificationTone,
 } from './lib/utils';
 import { apiUrl } from './lib/api';
+import {
+  createServerlessMailbox,
+  createServerlessTestMail,
+  deleteServerlessMailbox,
+  deleteServerlessMessage,
+  fetchServerlessFullMessage,
+  getServerlessDefaultServers,
+  isDirectMailboxToken,
+  syncServerlessMessages,
+} from './lib/serverlessMail';
 import { InboxView } from './components/InboxView';
 import { AnalyticsView } from './components/AnalyticsView';
 import { SecurityView } from './components/SecurityView';
@@ -155,6 +165,7 @@ export default function App() {
   const knownMsgIdsRef = useRef<Map<string, Set<string>>>(new Map());
   const vaultRef = useRef<StoredVault>(safeLoadJson<StoredVault>(STORAGE_VAULT, {}));
   const initializedRef = useRef(false);
+  const serverlessModeRef = useRef(false);
 
   const t = TRANSLATIONS[settings.locale];
   const isDark = settings.theme === 'dark';
@@ -362,16 +373,22 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Load supported relay servers & domains from Express backend
+  // Load supported relay servers & domains from Express backend; fall back to serverless direct mode if no backend exists
   useEffect(() => {
     fetch(apiUrl('/api/domains'))
-      .then((res) => (res.ok ? res.json() : null))
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error('no backend'))))
       .then((data) => {
         if (data && Array.isArray(data.servers) && data.servers.length > 0) {
+          serverlessModeRef.current = false;
           setServers(data.servers);
+        } else {
+          throw new Error('invalid payload');
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        serverlessModeRef.current = true;
+        setServers(getServerlessDefaultServers());
+      });
   }, []);
 
   const createMailbox = useCallback(
@@ -379,20 +396,59 @@ export default function App() {
       setCreating(true);
       try {
         const defaultServer = servers[0];
-        const chosenServerId = opts?.serverId || defaultServer?.id || 'tempmail_io';
+        const chosenServerId = opts?.serverId || defaultServer?.id || 'guerrillamail';
         const chosenDomain = opts?.domain || defaultServer?.domains[0];
-        const res = await fetch(apiUrl('/api/mailboxes'), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
+        const ttl = opts?.ttlMinutes || settings.defaultTtlMinutes;
+
+        let data: {
+          id: string;
+          address: string;
+          alias: string;
+          domain: string;
+          serverId: ServerId;
+          serverName: string;
+          provider: 'live' | 'local';
+          createdAt: number;
+          expiresAt: number;
+          accessToken: string;
+        };
+
+        if (serverlessModeRef.current) {
+          data = await createServerlessMailbox({
             serverId: chosenServerId,
             alias: opts?.alias || '',
             domain: chosenDomain,
-            ttlMinutes: opts?.ttlMinutes || settings.defaultTtlMinutes,
-          }),
-        });
-        if (!res.ok) throw new Error('Create failed');
-        const data = await res.json();
+            ttlMinutes: ttl,
+          });
+        } else {
+          try {
+            const res = await fetch(apiUrl('/api/mailboxes'), {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                serverId: chosenServerId,
+                alias: opts?.alias || '',
+                domain: chosenDomain,
+                ttlMinutes: ttl,
+              }),
+            });
+            const ct = res.headers.get('content-type') || '';
+            if (!res.ok || !ct.includes('application/json')) {
+              throw new Error('Backend unavailable');
+            }
+            data = await res.json();
+          } catch {
+            serverlessModeRef.current = true;
+            setServers(getServerlessDefaultServers());
+            data = await createServerlessMailbox({
+              serverId: chosenServerId,
+              alias: opts?.alias || '',
+              domain: chosenDomain,
+              ttlMinutes: ttl,
+            });
+          }
+        }
+
         const { key, jwk, fingerprint } = await generateMailboxKey();
 
         const newBox: Mailbox = {
@@ -453,20 +509,35 @@ export default function App() {
     async (box: Mailbox, silent = false) => {
       if (!silent) setSyncing(true);
       try {
-        const res = await fetch(apiUrl(`/api/mailboxes/${encodeURIComponent(box.id)}/messages`), {
-          headers: { Authorization: `Bearer ${box.accessToken}` },
-        });
-        if (res.status === 404 || res.status === 410 || res.status === 401) {
-          // Server restarted or mailbox expired on server
-          setMailboxes((prev) =>
-            prev.map((m) => (m.id === box.id ? { ...m, providerOnline: false } : m))
-          );
-          return;
+        let incoming: MailMessage[] = [];
+        let latencyMs = 0;
+        let syncedAt = Date.now();
+        let providerOnline = false;
+
+        if (isDirectMailboxToken(box.accessToken) || serverlessModeRef.current) {
+          const direct = await syncServerlessMessages(box);
+          incoming = direct.messages;
+          latencyMs = direct.latencyMs;
+          syncedAt = direct.syncedAt;
+          providerOnline = direct.providerOnline;
+        } else {
+          const res = await fetch(apiUrl(`/api/mailboxes/${encodeURIComponent(box.id)}/messages`), {
+            headers: { Authorization: `Bearer ${box.accessToken}` },
+          });
+          if (res.status === 404 || res.status === 410 || res.status === 401) {
+            setMailboxes((prev) =>
+              prev.map((m) => (m.id === box.id ? { ...m, providerOnline: false } : m))
+            );
+            return;
+          }
+          if (!res.ok) return;
+          const data = await res.json();
+          incoming = Array.isArray(data.messages) ? (data.messages as MailMessage[]) : [];
+          latencyMs = Number(data.latencyMs) || 0;
+          syncedAt = Number(data.syncedAt) || Date.now();
+          providerOnline = Boolean(data.providerOnline);
         }
-        if (!res.ok) return;
-        const data = await res.json();
-        const incoming = Array.isArray(data.messages) ? (data.messages as MailMessage[]) : [];
-        const latencyMs = Number(data.latencyMs) || 0;
+        const data = { syncedAt, providerOnline };
 
         setMailboxes((prev) =>
           prev.map((m) =>
@@ -593,13 +664,20 @@ export default function App() {
     // Fetch full message body if live message hasn't loaded HTML yet
     if (current.source === 'live' && !current.bodyHtml) {
       try {
-        const res = await fetch(
-          apiUrl(`/api/mailboxes/${encodeURIComponent(activeMailbox.id)}/messages/${encodeURIComponent(msgId)}`),
-          { headers: { Authorization: `Bearer ${activeMailbox.accessToken}` } }
-        );
-        if (res.ok) {
-          const data = await res.json();
-          const fullMsg = data.message as MailMessage;
+        let fullMsg: MailMessage | null = null;
+        if (isDirectMailboxToken(activeMailbox.accessToken) || serverlessModeRef.current) {
+          fullMsg = await fetchServerlessFullMessage(activeMailbox, current);
+        } else {
+          const res = await fetch(
+            apiUrl(`/api/mailboxes/${encodeURIComponent(activeMailbox.id)}/messages/${encodeURIComponent(msgId)}`),
+            { headers: { Authorization: `Bearer ${activeMailbox.accessToken}` } }
+          );
+          if (res.ok) {
+            const data = await res.json();
+            fullMsg = data.message as MailMessage;
+          }
+        }
+        if (fullMsg) {
           const [encryptedFull] = await encryptMessagesIntoVault(activeMailbox, [
             { ...fullMsg, read: true },
           ]);
@@ -618,16 +696,20 @@ export default function App() {
 
   const handleDeleteMessage = async (msgId: string) => {
     if (!activeMailbox) return;
-    try {
-      await fetch(
-        apiUrl(`/api/mailboxes/${encodeURIComponent(activeMailbox.id)}/messages/${encodeURIComponent(msgId)}`),
-        {
-          method: 'DELETE',
-          headers: { Authorization: `Bearer ${activeMailbox.accessToken}` },
-        }
-      );
-    } catch {
-      // Remove locally regardless
+    if (isDirectMailboxToken(activeMailbox.accessToken) || serverlessModeRef.current) {
+      deleteServerlessMessage(activeMailbox.id, msgId);
+    } else {
+      try {
+        await fetch(
+          apiUrl(`/api/mailboxes/${encodeURIComponent(activeMailbox.id)}/messages/${encodeURIComponent(msgId)}`),
+          {
+            method: 'DELETE',
+            headers: { Authorization: `Bearer ${activeMailbox.accessToken}` },
+          }
+        );
+      } catch {
+        // Remove locally regardless
+      }
     }
     if (vaultRef.current[activeMailbox.id]) {
       delete vaultRef.current[activeMailbox.id][msgId];
@@ -646,23 +728,25 @@ export default function App() {
     const maxExpiry = Date.now() + 72 * 3600_000;
     let newExpiry = Math.min(Math.max(activeMailbox.expiresAt, Date.now()) + minutes * 60_000, maxExpiry);
 
-    try {
-      const res = await fetch(apiUrl(`/api/mailboxes/${encodeURIComponent(activeMailbox.id)}/extend`), {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${activeMailbox.accessToken}`,
-        },
-        body: JSON.stringify({ minutes }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (typeof data.expiresAt === 'number') {
-          newExpiry = data.expiresAt;
+    if (!isDirectMailboxToken(activeMailbox.accessToken) && !serverlessModeRef.current) {
+      try {
+        const res = await fetch(apiUrl(`/api/mailboxes/${encodeURIComponent(activeMailbox.id)}/extend`), {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${activeMailbox.accessToken}`,
+          },
+          body: JSON.stringify({ minutes }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (typeof data.expiresAt === 'number') {
+            newExpiry = data.expiresAt;
+          }
         }
+      } catch {
+        // Keep client-extended expiry fallback
       }
-    } catch {
-      // Keep client-extended expiry fallback
     }
 
     setMailboxes((prev) =>
@@ -688,13 +772,17 @@ export default function App() {
   const handleBurnMailbox = async (boxId: string) => {
     const target = mailboxes.find((m) => m.id === boxId);
     if (!target) return;
-    try {
-      await fetch(apiUrl(`/api/mailboxes/${encodeURIComponent(target.id)}`), {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${target.accessToken}` },
-      });
-    } catch {
-      // ignore
+    if (isDirectMailboxToken(target.accessToken) || serverlessModeRef.current) {
+      deleteServerlessMailbox(target.id);
+    } else {
+      try {
+        await fetch(apiUrl(`/api/mailboxes/${encodeURIComponent(target.id)}`), {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${target.accessToken}` },
+        });
+      } catch {
+        // ignore
+      }
     }
     delete vaultRef.current[target.id];
     persistVault();
@@ -736,17 +824,22 @@ export default function App() {
     if (!activeMailbox) return;
     setSendingTest(true);
     try {
-      const res = await fetch(apiUrl(`/api/mailboxes/${encodeURIComponent(activeMailbox.id)}/relay-test`), {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${activeMailbox.accessToken}`,
-        },
-        body: JSON.stringify(payload),
-      });
-      if (!res.ok) throw new Error('Relay test failed');
-      const data = await res.json();
-      const rawMsg = data.message as MailMessage;
+      let rawMsg: MailMessage;
+      if (isDirectMailboxToken(activeMailbox.accessToken) || serverlessModeRef.current) {
+        rawMsg = await createServerlessTestMail(activeMailbox, payload);
+      } else {
+        const res = await fetch(apiUrl(`/api/mailboxes/${encodeURIComponent(activeMailbox.id)}/relay-test`), {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${activeMailbox.accessToken}`,
+          },
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok) throw new Error('Relay test failed');
+        const data = await res.json();
+        rawMsg = data.message as MailMessage;
+      }
       const [encrypted] = await encryptMessagesIntoVault(activeMailbox, [rawMsg]);
 
       const known = knownMsgIdsRef.current.get(activeMailbox.id) || new Set<string>();

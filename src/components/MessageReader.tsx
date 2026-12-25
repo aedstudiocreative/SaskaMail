@@ -18,6 +18,7 @@ import type { EmailAttachment, LocaleCode, MailMessage } from '../types/mail';
 import type { Translations } from '../lib/i18n';
 import { formatBytes, formatDateTime, copyTextToClipboard } from '../lib/utils';
 import { apiUrl } from '../lib/api';
+import { downloadServerlessAttachment, isDirectMailboxToken } from '../lib/serverlessMail';
 
 interface MessageReaderProps {
   message: MailMessage | null;
@@ -96,18 +97,32 @@ export function MessageReader({
     setConfirmRiskyAtt(null);
     setDownloadStates((prev) => ({ ...prev, [att.id]: 'verifying' }));
     try {
-      const url = apiUrl(`/api/mailboxes/${encodeURIComponent(mailboxId)}/messages/${encodeURIComponent(message.id)}/attachments/${encodeURIComponent(att.id)}/download`);
-      const res = await fetch(url, {
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-        },
-      });
-      if (!res.ok) {
-        setDownloadStates((prev) => ({ ...prev, [att.id]: 'mismatch' }));
-        return;
+      let buffer: ArrayBuffer;
+      let serverHash = '';
+
+      if (isDirectMailboxToken(accessToken)) {
+        const direct = await downloadServerlessAttachment(att.id);
+        if (!direct) {
+          setDownloadStates((prev) => ({ ...prev, [att.id]: 'mismatch' }));
+          return;
+        }
+        buffer = direct.buffer;
+        serverHash = att.sha256.toLowerCase();
+      } else {
+        const url = apiUrl(`/api/mailboxes/${encodeURIComponent(mailboxId)}/messages/${encodeURIComponent(message.id)}/attachments/${encodeURIComponent(att.id)}/download`);
+        const res = await fetch(url, {
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        });
+        if (!res.ok) {
+          setDownloadStates((prev) => ({ ...prev, [att.id]: 'mismatch' }));
+          return;
+        }
+        serverHash = (res.headers.get('X-Attachment-SHA256') || '').toLowerCase();
+        buffer = await res.arrayBuffer();
       }
-      const serverHash = (res.headers.get('X-Attachment-SHA256') || '').toLowerCase();
-      const buffer = await res.arrayBuffer();
+
       const digestBuf = await crypto.subtle.digest('SHA-256', buffer);
       const clientHash = Array.from(new Uint8Array(digestBuf))
         .map((b) => b.toString(16).padStart(2, '0'))
