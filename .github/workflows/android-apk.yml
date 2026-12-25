@@ -87,18 +87,48 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon
 
-      - name: Rename and verify signed Release APK (AED.RSA / AED.SF)
+      - name: Sign with apksigner (v1+v2+v3, AED.SF / AED.RSA) and verify
+        env:
+          AED_KEYSTORE_PATH: ${{ runner.temp }}/aed-release.jks
+          AED_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          AED_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || 'AED' }}
+          AED_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
-          cp android/app/build/outputs/apk/release/app-release.apk SaskaMail-release.apk
-          echo "=== Verifying META-INF signature entries ==="
-          jar tf SaskaMail-release.apk | grep -E '^META-INF/AED\.(SF|RSA)$'
-          echo "=== Verifying certificate DN ==="
-          CERT_OUT="$(keytool -printcert -jarfile SaskaMail-release.apk)"
-          echo "$CERT_OUT" | grep -E "Owner:|Issuer:|Valid from:|SHA256:"
-          echo "$CERT_OUT" | grep -q "CN=AED STUDIO CREATIVE, OU=MALANGBONG, O=GARUT, C=ID" || {
-            echo "::error::Certificate DN tidak sesuai! Harus CN=AED STUDIO CREATIVE, OU=MALANGBONG, O=GARUT, C=ID"
-            exit 1
-          }
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          BUILD_TOOLS_DIR="$(ls -d "$SDK_ROOT"/build-tools/* | sort -V | tail -n 1)"
+          ZIPALIGN="$BUILD_TOOLS_DIR/zipalign"
+          APKSIGNER="$BUILD_TOOLS_DIR/apksigner"
+
+          echo "Using build-tools: $BUILD_TOOLS_DIR"
+          cp android/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/unsigned.apk"
+          zip -d "$RUNNER_TEMP/unsigned.apk" 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.DSA' 'META-INF/*.EC' 'META-INF/MANIFEST.MF' || true
+          "$ZIPALIGN" -f -p 4 "$RUNNER_TEMP/unsigned.apk" "$RUNNER_TEMP/aligned.apk"
+
+          "$APKSIGNER" sign \
+            --ks "$AED_KEYSTORE_PATH" \
+            --ks-key-alias "$AED_KEY_ALIAS" \
+            --ks-pass env:AED_KEYSTORE_PASSWORD \
+            --key-pass env:AED_KEY_PASSWORD \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --v1-signer-name AED \
+            --out SaskaMail-release.apk \
+            "$RUNNER_TEMP/aligned.apk"
+
+          echo "=== META-INF entries ==="
+          META_ENTRIES="$(jar tf SaskaMail-release.apk | grep '^META-INF/' || true)"
+          echo "$META_ENTRIES"
+          echo "$META_ENTRIES" | grep -qx 'META-INF/AED.SF' || { echo "::error::META-INF/AED.SF tidak ditemukan!"; exit 1; }
+          echo "$META_ENTRIES" | grep -qx 'META-INF/AED.RSA' || { echo "::error::META-INF/AED.RSA tidak ditemukan!"; exit 1; }
+
+          echo "=== Verifying APK signature schemes & certificate DN ==="
+          VERIFY_OUT="$("$APKSIGNER" verify --verbose --print-certs SaskaMail-release.apk)"
+          echo "$VERIFY_OUT"
+          echo "$VERIFY_OUT" | grep -q "CN=AED STUDIO CREATIVE" || { echo "::error::CN tidak sesuai!"; exit 1; }
+          echo "$VERIFY_OUT" | grep -q "OU=MALANGBONG" || { echo "::error::OU tidak sesuai!"; exit 1; }
+          echo "$VERIFY_OUT" | grep -q "O=GARUT" || { echo "::error::O tidak sesuai!"; exit 1; }
+          echo "$VERIFY_OUT" | grep -q "C=ID" || { echo "::error::C tidak sesuai!"; exit 1; }
 
       - name: Upload Release APK artifact
         uses: actions/upload-artifact@v4
@@ -107,6 +137,6 @@ jobs:
           path: SaskaMail-release.apk
           retention-days: 30
 
-      - name: Cleanup temporary keystore
+      - name: Cleanup temporary keystore and staging APKs
         if: always()
-        run: rm -f "$RUNNER_TEMP/aed-release.jks"
+        run: rm -f "$RUNNER_TEMP/aed-release.jks" "$RUNNER_TEMP/unsigned.apk" "$RUNNER_TEMP/aligned.apk"
