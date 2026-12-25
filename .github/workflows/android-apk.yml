@@ -23,6 +23,16 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Validate permanent release signing secrets
+        env:
+          HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+          HAS_STOREPASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+        run: |
+          if [ "$HAS_KEYSTORE" != "true" ] || [ "$HAS_STOREPASS" != "true" ]; then
+            echo "::error::Secret ANDROID_KEYSTORE_BASE64 dan ANDROID_KEYSTORE_PASSWORD belum diisi di GitHub Settings -> Secrets and variables -> Actions. Tanpa PC/Termux: jalankan workflow 'Generate Permanent AED Keystore' di tab Actions, unduh artifact AED-Keystore-Backup, lalu simpan 4 secret tersebut sekali saja."
+            exit 1
+          fi
+
       - name: Install dependencies
         run: |
           if [ -f package-lock.json ]; then
@@ -38,27 +48,65 @@ jobs:
         run: npm run build
 
       - name: Install Capacitor Android tooling
-        run: npm install --no-save --no-audit --no-fund --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+        run: npm install --no-save --no-audit --no-fund --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/app@7 @capacitor/splash-screen@7 @capacitor/assets@3
 
       - name: Prepare Android project
         run: |
+          rm -f capacitor.config.ts
           if [ ! -d "android" ]; then
             npx cap add android
           fi
+          npx capacitor-assets generate --android \
+            --iconBackgroundColor "#0B0F17" \
+            --iconBackgroundColorDark "#0B0F17" \
+            --splashBackgroundColor "#0B0F17" \
+            --splashBackgroundColorDark "#0B0F17"
           npx cap sync android
 
-      - name: Build Debug APK
+      - name: Configure permanent release signing and auto versionCode
+        env:
+          ANDROID_VERSION_CODE: ${{ github.run_number }}
+          ANDROID_VERSION_NAME: 1.0.${{ github.run_number }}
+        run: node scripts/patch-android-release.mjs
+
+      - name: Decode permanent release keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "$RUNNER_TEMP/aed-release.jks"
+          chmod 600 "$RUNNER_TEMP/aed-release.jks"
+
+      - name: Build Signed Release APK
         working-directory: android
+        env:
+          AED_KEYSTORE_PATH: ${{ runner.temp }}/aed-release.jks
+          AED_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          AED_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || 'AED' }}
+          AED_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleRelease --no-daemon
 
-      - name: Rename APK output
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk SaskaMail-debug.apk
+      - name: Rename and verify signed Release APK (AED.RSA / AED.SF)
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk SaskaMail-release.apk
+          echo "=== Verifying META-INF signature entries ==="
+          jar tf SaskaMail-release.apk | grep -E '^META-INF/AED\.(SF|RSA)$'
+          echo "=== Verifying certificate DN ==="
+          CERT_OUT="$(keytool -printcert -jarfile SaskaMail-release.apk)"
+          echo "$CERT_OUT" | grep -E "Owner:|Issuer:|Valid from:|SHA256:"
+          echo "$CERT_OUT" | grep -q "CN=AED STUDIO CREATIVE, OU=MALANGBONG, O=GARUT, C=ID" || {
+            echo "::error::Certificate DN tidak sesuai! Harus CN=AED STUDIO CREATIVE, OU=MALANGBONG, O=GARUT, C=ID"
+            exit 1
+          }
 
-      - name: Upload APK artifact
+      - name: Upload Release APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: SaskaMail-APK
-          path: SaskaMail-debug.apk
+          name: SaskaMail-Release-APK
+          path: SaskaMail-release.apk
           retention-days: 30
+
+      - name: Cleanup temporary keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/aed-release.jks"

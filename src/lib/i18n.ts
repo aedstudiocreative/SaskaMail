@@ -71,6 +71,15 @@ export interface Translations {
     receivedAt: string;
     category: string;
     encryptedAtRest: string;
+    pullToRefresh: string;
+    releaseToRefresh: string;
+    refreshingInbox: string;
+  };
+  exitModal: {
+    title: string;
+    message: string;
+    cancel: string;
+    confirm: string;
   };
   extendModal: {
     title: string;
@@ -304,6 +313,15 @@ export const TRANSLATIONS: Record<LocaleCode, Translations> = {
       receivedAt: 'Diterima',
       category: 'Kategori',
       encryptedAtRest: 'Terenkripsi AES-256-GCM di perangkat',
+      pullToRefresh: 'Tarik untuk menyegarkan',
+      releaseToRefresh: 'Lepaskan untuk menyegarkan',
+      refreshingInbox: 'Menyegarkan kotak masuk...',
+    },
+    exitModal: {
+      title: 'Keluar dari SaskaMail?',
+      message: 'Apakah Anda yakin ingin menutup aplikasi SaskaMail sekarang? Alamat sementara dan pesan terenkripsi tetap tersimpan di perangkat sampai kedaluwarsa.',
+      cancel: 'Batal',
+      confirm: 'Keluar',
     },
     extendModal: {
       title: 'Perpanjang Masa Aktif Email',
@@ -534,6 +552,15 @@ export const TRANSLATIONS: Record<LocaleCode, Translations> = {
       receivedAt: 'Received',
       category: 'Category',
       encryptedAtRest: 'AES-256-GCM encrypted locally',
+      pullToRefresh: 'Pull down to refresh',
+      releaseToRefresh: 'Release to refresh',
+      refreshingInbox: 'Refreshing inbox...',
+    },
+    exitModal: {
+      title: 'Exit SaskaMail?',
+      message: 'Are you sure you want to close SaskaMail now? Your temporary addresses and encrypted messages stay saved until they expire.',
+      cancel: 'Cancel',
+      confirm: 'Exit',
     },
     extendModal: {
       title: 'Extend Mailbox Lifetime',
@@ -764,6 +791,15 @@ export const TRANSLATIONS: Record<LocaleCode, Translations> = {
       receivedAt: '受信日時',
       category: 'カテゴリ',
       encryptedAtRest: '端末内でAES-256-GCM暗号化済',
+      pullToRefresh: '引っ張って更新',
+      releaseToRefresh: '離して更新',
+      refreshingInbox: '受信トレイを更新中...',
+    },
+    exitModal: {
+      title: 'SaskaMailを終了しますか？',
+      message: '今すぐアプリを閉じますか？一時アドレスと暗号化メールは期限切れまで端末内に保存されます。',
+      cancel: 'キャンセル',
+      confirm: '終了',
     },
     extendModal: {
       title: '有効期限を延長',
@@ -994,6 +1030,15 @@ export const TRANSLATIONS: Record<LocaleCode, Translations> = {
       receivedAt: 'Recibido',
       category: 'Categoría',
       encryptedAtRest: 'Cifrado con AES-256-GCM localmente',
+      pullToRefresh: 'Desliza hacia abajo para actualizar',
+      releaseToRefresh: 'Suelta para actualizar',
+      refreshingInbox: 'Actualizando bandeja...',
+    },
+    exitModal: {
+      title: '¿Salir de SaskaMail?',
+      message: '¿Seguro que deseas cerrar SaskaMail ahora? Tus direcciones temporales y correos cifrados seguirán guardados hasta que expiren.',
+      cancel: 'Cancelar',
+      confirm: 'Salir',
     },
     extendModal: {
       title: 'Extender Duración del Correo',

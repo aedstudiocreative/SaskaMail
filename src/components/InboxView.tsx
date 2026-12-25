@@ -88,7 +88,7 @@ export function InboxView({
   ];
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#111827]">
+    <div className="flex min-h-[420px] shrink-0 flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white lg:min-h-0 lg:shrink dark:border-slate-800 dark:bg-[#111827]">
       {/* Toolbar: Search, Filter Tabs, Auto-Sync Controls */}
       <div className="flex flex-col gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-800 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center lg:min-w-0 lg:flex-1">

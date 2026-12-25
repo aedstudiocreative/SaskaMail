@@ -163,7 +163,7 @@ export function MessageReader({
   const activeMode: ViewMode = viewMode === 'html' && !hasHtml ? 'text' : viewMode;
 
   return (
-    <div className="flex h-full flex-col bg-white dark:bg-[#0F1623]">
+    <div className="flex h-full min-h-0 flex-col bg-white dark:bg-[#0F1623]">
       {/* Reader Top Bar */}
       <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 sm:px-6 dark:border-slate-800">
         <div className="flex min-w-0 items-center gap-2">
@@ -227,7 +227,7 @@ export function MessageReader({
       </div>
 
       {/* Scrollable Content */}
-      <div className="flex-1 overflow-y-auto px-4 py-5 sm:px-6">
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 touch-pan-y sm:px-6">
         {/* Subject & Unboxed Metadata */}
         <h2 className="font-display text-xl font-semibold tracking-tight text-slate-900 text-balance dark:text-slate-100">
           {message.subject}

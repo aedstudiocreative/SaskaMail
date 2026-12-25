@@ -16,6 +16,7 @@ import {
   Menu,
   X,
   Bell,
+  RefreshCw,
 } from 'lucide-react';
 import type {
   AnalyticsEvent,
@@ -62,6 +63,13 @@ import {
   QrShareModal,
   TestMailModal,
 } from './components/Modals';
+import { ExitConfirmModal } from './components/ExitConfirmModal';
+import { LegalInfoModal, type LegalTab } from './components/LegalInfoModal';
+import {
+  exitNativeApp,
+  hideNativeSplash,
+  registerHardwareBackButton,
+} from './lib/nativeBridge';
 
 const STORAGE_SETTINGS = 'saskamail_settings_v1';
 const STORAGE_MAILBOXES = 'saskamail_mailboxes_v1';
@@ -159,13 +167,24 @@ export default function App() {
   const [extendModalOpen, setExtendModalOpen] = useState(false);
   const [qrModalOpen, setQrModalOpen] = useState(false);
   const [testModalOpen, setTestModalOpen] = useState(false);
+  const [exitModalOpen, setExitModalOpen] = useState(false);
+  const [legalModalTab, setLegalModalTab] = useState<LegalTab | null>(null);
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
+
+  // Pull-to-refresh state
+  const [pullDistance, setPullDistance] = useState(0);
+  const [pullRefreshing, setPullRefreshing] = useState(false);
+  const mainScrollRef = useRef<HTMLElement | null>(null);
+  const touchStartYRef = useRef<number | null>(null);
+  const touchStartXRef = useRef<number | null>(null);
+  const isPullingRef = useRef(false);
 
   const keyCacheRef = useRef<Map<string, CryptoKey>>(new Map());
   const knownMsgIdsRef = useRef<Map<string, Set<string>>>(new Map());
   const vaultRef = useRef<StoredVault>(safeLoadJson<StoredVault>(STORAGE_VAULT, {}));
   const initializedRef = useRef(false);
   const serverlessModeRef = useRef(false);
+  const backHandlerRef = useRef<() => void>(() => {});
 
   const t = TRANSLATIONS[settings.locale];
   const isDark = settings.theme === 'dark';
@@ -948,6 +967,153 @@ export default function App() {
     createMailbox();
   };
 
+  // Hide native Android splash screen once app mounts
+  useEffect(() => {
+    const timer = setTimeout(() => hideNativeSplash(), 180);
+    return () => clearTimeout(timer);
+  }, []);
+
+  // Scroll back to top smoothly when switching views (Inbox/Analytics/Security/Settings)
+  useEffect(() => {
+    mainScrollRef.current?.scrollTo({ top: 0 });
+  }, [view]);
+
+  // Keep latest Android back-button priority handler in a ref
+  backHandlerRef.current = () => {
+    if (exitModalOpen) {
+      setExitModalOpen(false);
+    } else if (legalModalTab) {
+      setLegalModalTab(null);
+    } else if (mobileMenuOpen) {
+      setMobileMenuOpen(false);
+    } else if (newModalOpen) {
+      setNewModalOpen(false);
+    } else if (extendModalOpen) {
+      setExtendModalOpen(false);
+    } else if (qrModalOpen) {
+      setQrModalOpen(false);
+    } else if (testModalOpen) {
+      setTestModalOpen(false);
+    } else if (selectedMsgId) {
+      setSelectedMsgId(null);
+    } else if (view !== 'inbox') {
+      setView('inbox');
+    } else {
+      setExitModalOpen(true);
+    }
+  };
+
+  useEffect(() => {
+    return registerHardwareBackButton(() => backHandlerRef.current());
+  }, []);
+
+  // Close exit modal on Escape key (desktop/web)
+  useEffect(() => {
+    if (!exitModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setExitModalOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [exitModalOpen]);
+
+  const handleConfirmExit = useCallback(() => {
+    setExitModalOpen(false);
+    exitNativeApp();
+  }, []);
+
+  // Pull-to-refresh touch handlers for mobile & Android APK WebView
+  const PULL_THRESHOLD = 58;
+  const PULL_MAX = 92;
+
+  const canStartPullAtTarget = (target: EventTarget | null): boolean => {
+    if (view !== 'inbox' || !activeMailbox) return false;
+    if (exitModalOpen || legalModalTab || newModalOpen || extendModalOpen || qrModalOpen || testModalOpen || mobileMenuOpen) {
+      return false;
+    }
+    const mainEl = mainScrollRef.current;
+    if (!mainEl || mainEl.scrollTop > 2) return false;
+
+    // Respect inner scrollable containers (e.g. scrolled message list or iframe reader)
+    let node = target instanceof HTMLElement ? target : null;
+    while (node && node !== mainEl) {
+      const style = window.getComputedStyle(node);
+      if (
+        (style.overflowY === 'auto' || style.overflowY === 'scroll') &&
+        node.scrollHeight > node.clientHeight &&
+        node.scrollTop > 2
+      ) {
+        return false;
+      }
+      if (node.tagName === 'IFRAME' || node.tagName === 'INPUT' || node.tagName === 'TEXTAREA') {
+        return false;
+      }
+      node = node.parentElement;
+    }
+    return true;
+  };
+
+  const handleTouchStart = (e: React.TouchEvent<HTMLElement>) => {
+    if (pullRefreshing || e.touches.length !== 1) return;
+    if (!canStartPullAtTarget(e.target)) {
+      touchStartYRef.current = null;
+      return;
+    }
+    touchStartYRef.current = e.touches[0].clientY;
+    touchStartXRef.current = e.touches[0].clientX;
+    isPullingRef.current = false;
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLElement>) => {
+    if (pullRefreshing || touchStartYRef.current === null || touchStartXRef.current === null) return;
+    if (e.touches.length !== 1) return;
+    const dy = e.touches[0].clientY - touchStartYRef.current;
+    const dx = e.touches[0].clientX - touchStartXRef.current;
+
+    if (!isPullingRef.current) {
+      if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 8) {
+        touchStartYRef.current = null;
+        return;
+      }
+      if (dy <= 6) return;
+      if ((mainScrollRef.current?.scrollTop || 0) > 2) {
+        touchStartYRef.current = null;
+        return;
+      }
+      isPullingRef.current = true;
+    }
+
+    if (dy <= 0) {
+      setPullDistance(0);
+      return;
+    }
+    const damped = Math.min(PULL_MAX, dy * 0.48);
+    setPullDistance(damped);
+  };
+
+  const handleTouchEnd = async () => {
+    const shouldRefresh = isPullingRef.current && pullDistance >= PULL_THRESHOLD && activeMailbox && !pullRefreshing;
+    touchStartYRef.current = null;
+    touchStartXRef.current = null;
+    isPullingRef.current = false;
+
+    if (shouldRefresh && activeMailbox) {
+      setPullRefreshing(true);
+      setPullDistance(52);
+      try {
+        await Promise.all([
+          syncMessages(activeMailbox, false),
+          new Promise((r) => setTimeout(r, 380)),
+        ]);
+      } finally {
+        setPullRefreshing(false);
+        setPullDistance(0);
+      }
+    } else {
+      setPullDistance(0);
+    }
+  };
+
   const expiryProgressPct = useMemo(() => {
     if (!activeMailbox) return 0;
     const total = Math.max(1, activeMailbox.expiresAt - activeMailbox.createdAt);
@@ -965,7 +1131,7 @@ export default function App() {
   ];
 
   return (
-    <div className="flex min-h-screen bg-slate-50 text-slate-900 dark:bg-[#0B0F17] dark:text-slate-100">
+    <div className="flex h-[100dvh] overflow-hidden bg-slate-50 text-slate-900 dark:bg-[#0B0F17] dark:text-slate-100">
       {/* Mobile Sidebar Backdrop */}
       {mobileMenuOpen && (
         <div
@@ -1093,7 +1259,7 @@ export default function App() {
       </aside>
 
       {/* Main Content Area */}
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {/* Top Bar */}
         <header className="flex h-16 shrink-0 items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 sm:px-6 dark:border-slate-800 dark:bg-[#0E1420]">
           <div className="flex min-w-0 items-center gap-3">
@@ -1156,11 +1322,50 @@ export default function App() {
           </div>
         </header>
 
-        {/* Main Scrollable Viewport */}
-        <main className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 sm:p-6">
+        {/* Main Scrollable Viewport with Pull-to-Refresh */}
+        <main
+          ref={mainScrollRef}
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
+          onTouchEnd={handleTouchEnd}
+          onTouchCancel={handleTouchEnd}
+          className={`flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))] touch-pan-y sm:p-6 ${
+            view === 'inbox' ? 'overscroll-y-contain' : ''
+          }`}
+          style={{ WebkitOverflowScrolling: 'touch' }}
+        >
+          {/* Pull-to-Refresh Indicator */}
+          {view === 'inbox' && (pullDistance > 0 || pullRefreshing) && (
+            <div
+              className="flex shrink-0 items-center justify-center overflow-hidden transition-all duration-150"
+              style={{ height: `${Math.max(0, pullDistance)}px` }}
+              aria-live="polite"
+            >
+              <div className="flex items-center gap-2 rounded-full border border-emerald-200 bg-white px-3.5 py-1.5 text-xs font-medium text-emerald-700 shadow-sm dark:border-emerald-900/70 dark:bg-[#111827] dark:text-emerald-300">
+                <RefreshCw
+                  className={`h-3.5 w-3.5 transition-transform duration-150 ${
+                    pullRefreshing ? 'animate-spin' : ''
+                  }`}
+                  style={
+                    pullRefreshing
+                      ? undefined
+                      : { transform: `rotate(${Math.min(180, (pullDistance / PULL_THRESHOLD) * 180)}deg)` }
+                  }
+                />
+                <span>
+                  {pullRefreshing
+                    ? t.inbox.refreshingInbox
+                    : pullDistance >= PULL_THRESHOLD
+                      ? t.inbox.releaseToRefresh
+                      : t.inbox.pullToRefresh}
+                </span>
+              </div>
+            </div>
+          )}
+
           {/* Active Address Hero Strip (visible on Inbox view) */}
           {activeMailbox && view === 'inbox' && (
-            <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-[#111827]">
+            <section className="shrink-0 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-[#111827]">
               <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
@@ -1315,11 +1520,37 @@ export default function App() {
                 triggerPushNotification(t.settings.notifPreviewTitle, t.settings.notifPreviewBody)
               }
               onClearAllData={handleClearAllData}
+              onOpenLegal={(tab) => setLegalModalTab(tab)}
             />
           )}
-          {/* Copyright Footer */}
-          <footer className="mt-auto border-t border-slate-200/80 pt-3 text-center text-xs text-slate-500 dark:border-slate-800/80 dark:text-slate-400">
-            SaskaMail @ {new Date().getFullYear()} | Aed Studio Creative
+          {/* Copyright & Legal Footer */}
+          <footer className="mt-auto shrink-0 border-t border-slate-200/80 pt-3 text-center text-xs text-slate-500 dark:border-slate-800/80 dark:text-slate-400">
+            <div className="mb-1.5 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setLegalModalTab('about')}
+                className="transition-colors hover:text-emerald-600 dark:hover:text-emerald-400"
+              >
+                {settings.locale === 'en' ? 'About' : settings.locale === 'ja' ? 'アプリ情報' : settings.locale === 'es' ? 'Acerca de' : 'Tentang'}
+              </button>
+              <span aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={() => setLegalModalTab('terms')}
+                className="transition-colors hover:text-emerald-600 dark:hover:text-emerald-400"
+              >
+                {settings.locale === 'en' ? 'Terms' : settings.locale === 'ja' ? '利用規約' : settings.locale === 'es' ? 'Términos' : 'Syarat & Ketentuan'}
+              </button>
+              <span aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={() => setLegalModalTab('privacy')}
+                className="transition-colors hover:text-emerald-600 dark:hover:text-emerald-400"
+              >
+                {settings.locale === 'en' ? 'Privacy' : settings.locale === 'ja' ? 'プライバシー' : settings.locale === 'es' ? 'Privacidad' : 'Kebijakan & Privasi'}
+              </button>
+            </div>
+            <div>SaskaMail @ {new Date().getFullYear()} | Aed Studio Creative</div>
           </footer>
         </main>
       </div>
@@ -1362,6 +1593,21 @@ export default function App() {
           />
         </>
       )}
+
+      <ExitConfirmModal
+        open={exitModalOpen}
+        onCancel={() => setExitModalOpen(false)}
+        onConfirm={handleConfirmExit}
+        t={t}
+      />
+
+      <LegalInfoModal
+        open={legalModalTab !== null}
+        activeTab={legalModalTab || 'about'}
+        onChangeTab={(tab) => setLegalModalTab(tab)}
+        onClose={() => setLegalModalTab(null)}
+        locale={settings.locale}
+      />
 
       {/* Non-blocking In-App Notification Toasts */}
       <div className="pointer-events-none fixed bottom-4 right-4 z-[60] flex w-full max-w-sm flex-col gap-2 px-4 sm:px-0">

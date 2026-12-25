@@ -8,9 +8,14 @@ import {
   Clock,
   ImageOff,
   Trash2,
+  Info,
+  FileText,
+  ShieldCheck,
+  ChevronRight,
 } from 'lucide-react';
 import type { AppSettings, LocaleCode } from '../types/mail';
 import { LOCALE_OPTIONS, type Translations } from '../lib/i18n';
+import type { LegalTab } from './LegalInfoModal';
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -20,6 +25,7 @@ interface SettingsViewProps {
   onRequestPush: () => void;
   onTestNotification: () => void;
   onClearAllData: () => void;
+  onOpenLegal: (tab: LegalTab) => void;
 }
 
 export function SettingsView({
@@ -30,6 +36,7 @@ export function SettingsView({
   onRequestPush,
   onTestNotification,
   onClearAllData,
+  onOpenLegal,
 }: SettingsViewProps) {
   const [confirmClear, setConfirmClear] = useState(false);
 
@@ -42,7 +49,7 @@ export function SettingsView({
   ];
 
   return (
-    <div className="max-w-3xl space-y-5 pb-8">
+    <div className="w-full max-w-3xl shrink-0 space-y-5 pb-8">
       <div>
         <h1 className="font-display text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
           {t.settings.title}
@@ -313,6 +320,90 @@ export function SettingsView({
             {confirmClear ? t.settings.clearConfirm : t.settings.clearAllData}
           </button>
         </div>
+      </div>
+
+      {/* Information & Legal Links */}
+      <div className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white dark:divide-slate-800 dark:border-slate-800 dark:bg-[#111827]">
+        {(
+          [
+            {
+              tab: 'about' as LegalTab,
+              icon: Info,
+              label:
+                settings.locale === 'en'
+                  ? 'About SaskaMail'
+                  : settings.locale === 'ja'
+                    ? 'SaskaMailについて'
+                    : settings.locale === 'es'
+                      ? 'Acerca de SaskaMail'
+                      : 'Tentang SaskaMail',
+              desc: 'Versi 1.0.0 · Aed Studio Creative',
+            },
+            {
+              tab: 'terms' as LegalTab,
+              icon: FileText,
+              label:
+                settings.locale === 'en'
+                  ? 'Terms & Conditions'
+                  : settings.locale === 'ja'
+                    ? '利用規約'
+                    : settings.locale === 'es'
+                      ? 'Términos y Condiciones'
+                      : 'Syarat & Ketentuan',
+              desc:
+                settings.locale === 'en'
+                  ? 'Usage rules and service limitations'
+                  : settings.locale === 'ja'
+                    ? '利用ルールと制限事項'
+                    : settings.locale === 'es'
+                      ? 'Reglas de uso y limitaciones'
+                      : 'Ketentuan penggunaan dan batasan layanan',
+            },
+            {
+              tab: 'privacy' as LegalTab,
+              icon: ShieldCheck,
+              label:
+                settings.locale === 'en'
+                  ? 'Privacy Policy'
+                  : settings.locale === 'ja'
+                    ? 'プライバシーポリシー'
+                    : settings.locale === 'es'
+                      ? 'Política de Privacidad'
+                      : 'Kebijakan & Privasi',
+              desc:
+                settings.locale === 'en'
+                  ? 'Local AES-256-GCM storage & zero trackers'
+                  : settings.locale === 'ja'
+                    ? 'ローカル暗号化・トラッカーなし'
+                    : settings.locale === 'es'
+                      ? 'Cifrado local y cero rastreadores'
+                      : 'Penyimpanan lokal AES-256-GCM tanpa pelacak',
+            },
+          ] as const
+        ).map((item) => {
+          const Icon = item.icon;
+          return (
+            <button
+              key={item.tab}
+              type="button"
+              onClick={() => onOpenLegal(item.tab)}
+              className="flex w-full items-center justify-between gap-3 p-4 text-left transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/40"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <Icon className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    {item.label}
+                  </div>
+                  <div className="truncate text-xs text-slate-500 dark:text-slate-400">
+                    {item.desc}
+                  </div>
+                </div>
+              </div>
+              <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+            </button>
+          );
+        })}
       </div>
     </div>
   );

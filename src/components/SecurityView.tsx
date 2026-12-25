@@ -67,7 +67,7 @@ export function SecurityView({
   };
 
   return (
-    <div className="space-y-5 pb-8">
+    <div className="shrink-0 space-y-5 pb-8">
       <div>
         <h1 className="font-display text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
           {t.security.title}
